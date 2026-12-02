@@ -5,9 +5,9 @@ title: Context, sender, and replies
 
 # Actor context
 
-An actor often needs to know about its surroundings: a reference to itself to pass to another actor, the sender of the current message, the logger, or a hook that runs when the actor stops. The actor context gives you all of these.
+An actor often needs a reference to itself or to the sender of the current message. The actor context provides both. It also gives the actor the logger and a hook for cleanup at shutdown.
 
-Ask for a typed context in the actor constructor. Nixie provides it automatically:
+Nixie passes the typed context to the actor constructor, and each actor must declare a constructor that takes it. `ParentActor` stores the context to spawn a child and to pass `Self` as the sender of each message.
 
 ```csharp
 public sealed class ParentActor : IActor<string>
@@ -35,10 +35,62 @@ public sealed class ParentActor : IActor<string>
 | `Self` | A typed reference to the current actor. |
 | `Sender` | The supplied sender reference, when present. |
 | `Logger` | The logger configured on the actor system. |
-| `OnPostShutdown` | Register cleanup work after shutdown. |
+| `OnPostShutdown` | An event for cleanup work after shutdown. |
 
-Request/response contexts also expose `Reply` and `ByPassReply` for advanced reply flows.
+The context interface depends on the actor kind. Struct actors take `IActorContextStruct<...>`, and aggregate actors take `IActorAggregateContext<...>`. The [API map](../reference/api-map) lists them.
 
 :::note[Execution context isolation]
-Actor handlers run on the default `ExecutionContext`. Ambient sender values such as `AsyncLocal` do not flow into the handler. Put request-scoped data in the message explicitly.
+With the default dispatcher, actor handlers run on the default `ExecutionContext`. Ambient sender values such as `AsyncLocal` do not flow into the handler. Put request-scoped data in the message explicitly.
 :::
+
+## Deferred replies
+
+A reply actor usually answers by returning a value from `Receive`. Sometimes the answer depends on slow work, such as a call to another service. If `Receive` awaits that work, the actor's inbox waits too.
+
+To answer later, set `context.ByPassReply = true` in `Receive` and keep the `context.Reply` value. Nixie then ignores the value that `Receive` returns, and the actor moves on to its next message. Complete the reply when the work finishes.
+
+```csharp
+public sealed record GetQuote(string Symbol);
+public sealed record Quote(string Symbol, decimal Price);
+
+public sealed class QuoteActor : IActor<GetQuote, Quote>
+{
+    private readonly IActorContext<QuoteActor, GetQuote, Quote> context;
+    private readonly IPriceFeed feed;
+
+    public QuoteActor(IActorContext<QuoteActor, GetQuote, Quote> context, IPriceFeed feed)
+    {
+        this.context = context;
+        this.feed = feed;
+    }
+
+    public Task<Quote?> Receive(GetQuote message)
+    {
+        ActorMessageReply<GetQuote, Quote> reply = context.Reply!.Value;
+        context.ByPassReply = true;
+
+        _ = ReplyLater(message, reply);
+
+        return Task.FromResult<Quote?>(null);
+    }
+
+    private async Task ReplyLater(GetQuote message, ActorMessageReply<GetQuote, Quote> reply)
+    {
+        try
+        {
+            Quote quote = new(message.Symbol, await feed.GetPriceAsync(message.Symbol));
+            reply.Promise?.TrySetResult(quote);
+            reply.PooledHandle.TrySetResult(quote);
+        }
+        catch (Exception ex)
+        {
+            reply.Promise?.TrySetException(ex);
+            reply.PooledHandle.TrySetException(ex);
+        }
+    }
+}
+```
+
+The reply travels on one of two channels. A request from `Ask` or `TryAsk` carries a `TaskCompletionSource` in `Promise`. A request from [`TryAskPooled`](./request-response#pooled-asks) carries a `ReplyHandle` in `PooledHandle`, and its `Promise` is `null`. Complete both, as the example does. A call on the absent channel is a no-op, and only the first completion counts.
+
+`ReplyLater` continues outside the actor's turn, in parallel with later messages. Don't read or write the actor's fields from it.

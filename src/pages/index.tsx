@@ -24,7 +24,7 @@ function HomepageHeader() {
         </svg>
       </div>
       <div className={`container ${styles.heroInner}`}>
-        <div className={styles.eyebrow}><span /> Nixie 1.2.5 · .NET 8</div>
+        <div className={styles.eyebrow}><span /> Nixie 1.4.0 · .NET 8</div>
         <Heading as="h1" className={styles.title}>
           Concurrency that<br/><em>speaks your types.</em>
         </Heading>
@@ -88,8 +88,8 @@ function CodeSample() {
         <Link to="/docs/actors/fire-and-forget" className={styles.textLink}>Learn the actor model <span>↗</span></Link>
       </div>
       <div className={styles.codeWindow}>
-        <div className={styles.codeTop}><i/><i/><i/><span>CounterActor.cs</span></div>
-        <pre><code><span className={styles.keyword}>public sealed class</span> <span className={styles.type}>CounterActor</span>{'\n'}  : IActor&lt;<span className={styles.type}>Increment</span>&gt;{'\n'}{'{'}{'\n'}  <span className={styles.keyword}>private int</span> count;{'\n\n'}  <span className={styles.keyword}>public</span> Task Receive(Increment _) {'{'}{'\n'}    count++;{'\n'}    <span className={styles.keyword}>return</span> Task.CompletedTask;{'\n'}  {'}'}{'\n'}{'}'}{'\n\n'}<span className={styles.keyword}>using</span> ActorSystem system = <span className={styles.keyword}>new</span>();{'\n'}<span className={styles.keyword}>var</span> counter = system.Spawn&lt;CounterActor, Increment&gt;();{'\n'}counter.Send(<span className={styles.keyword}>new</span> Increment());</code></pre>
+        <div className={styles.codeTop}><i/><i/><i/><span>Program.cs</span></div>
+        <pre><code><span className={styles.keyword}>using</span> Nixie;{'\n\n'}<span className={styles.keyword}>using</span> ActorSystem system = <span className={styles.keyword}>new</span>();{'\n'}<span className={styles.keyword}>var</span> counter = system.Spawn&lt;CounterActor, Increment&gt;();{'\n'}counter.Send(<span className={styles.keyword}>new</span> Increment());{'\n'}<span className={styles.keyword}>await</span> system.Wait();{'\n\n'}<span className={styles.keyword}>public sealed record</span> <span className={styles.type}>Increment</span>;{'\n\n'}<span className={styles.keyword}>public sealed class</span> <span className={styles.type}>CounterActor</span>{'\n'}  : IActor&lt;<span className={styles.type}>Increment</span>&gt;{'\n'}{'{'}{'\n'}  <span className={styles.keyword}>private int</span> count;{'\n\n'}  <span className={styles.keyword}>public</span> CounterActor({'\n'}    IActorContext&lt;CounterActor, Increment&gt; context) {'{'} {'}'}{'\n\n'}  <span className={styles.keyword}>public</span> Task Receive(Increment _) {'{'}{'\n'}    count++;{'\n'}    <span className={styles.keyword}>return</span> Task.CompletedTask;{'\n'}  {'}'}{'\n'}{'}'}</code></pre>
       </div>
     </div>
   </section>;

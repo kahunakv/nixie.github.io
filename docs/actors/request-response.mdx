@@ -5,7 +5,7 @@ title: Request and response
 
 # Request and response
 
-Some work needs an answer: a lookup, a balance check, a validation. `Ask` sends a message and returns a typed `Task` that completes with the actor's reply. The caller awaits it like any other async method, and the actor still processes its messages one at a time.
+Some work needs an answer: a lookup, a balance check, a validation. `Ask` sends a message and returns a typed `Task` that completes with the actor's reply. The caller awaits it like any other async method. The actor processes its messages one at a time, as with `Send`.
 
 Implement `IActor<TRequest, TResponse>` when callers need a result.
 
@@ -15,6 +15,10 @@ public sealed record UserView(Guid Id, string Name);
 
 public sealed class UserActor : IActor<LookupUser, UserView>
 {
+    public UserActor(IActorContext<UserActor, LookupUser, UserView> context)
+    {
+    }
+
     public Task<UserView?> Receive(LookupUser message)
     {
         UserView user = new(message.Id, "Ada");
@@ -32,11 +36,11 @@ UserView? user = await users.Ask(
     TimeSpan.FromSeconds(2));
 ```
 
-Reply actors also accept `Send` when the caller does not need the reply.
+Reply actors also accept `Send` when the caller doesn't need the reply.
 
 ## Timeouts and cancellation
 
-When the timeout elapses, `Ask` throws `AskTimeoutException`. To tie the wait to a request or to application shutdown, pass a `CancellationToken`:
+When the timeout elapses, `Ask` throws `AskTimeoutException`. To tie the wait to a request or to application shutdown, pass a `CancellationToken` as well.
 
 ```csharp
 UserView? user = await users.Ask(
@@ -47,13 +51,13 @@ UserView? user = await users.Ask(
 
 A canceled token makes `Ask` throw `OperationCanceledException`. Other overloads take an explicit sender reference (see [Actor context](./context)).
 
-A timeout or cancellation does not always stop the work. If the handler already started, it runs to completion and Nixie discards the reply. If the message is still queued, the handler never runs. See [Behavior and guarantees](./behavior#ask-timeouts-and-cancellation).
+A timeout or cancellation doesn't always stop the work. If the handler has started, Nixie discards the reply once the handler finishes. If the message is waiting in the inbox, the actor skips it. See [Behavior and guarantees](./behavior#ask-timeouts-and-cancellation).
 
-If the handler throws, the task returned by `Ask` fails with that exception.
+If the handler throws, awaiting the `Ask` task throws the same exception.
 
 ## Admission-aware asks
 
-For a bounded inbox, `TryAsk` checks capacity before creating reply machinery:
+For an actor with a bounded inbox, `TryAsk` checks capacity before it creates the reply task. It returns `false` if the inbox is full or the actor is shut down.
 
 ```csharp
 if (users.TryAsk(new LookupUser(id), out Task<UserView?>? reply))
@@ -66,7 +70,28 @@ else
 }
 ```
 
-A `false` result means the message was never delivered, so retrying is safe. See [Backpressure and admission](../patterns/backpressure).
+A `false` result means the message didn't enter the inbox. You can retry it safely. See [Backpressure and admission](../patterns/backpressure).
+
+## Pooled asks
+
+`Ask` and `TryAsk` allocate a new `Task` for each reply. On a hot request path, those allocations add up. `TryAskPooled` returns a `ValueTask` backed by a reply object that Nixie reuses after you await it. It was added in Nixie 1.3.0.
+
+```csharp
+if (users.TryAskPooled(new LookupUser(id), out ValueTask<UserView?> reply))
+{
+    UserView? result = await reply;
+}
+```
+
+`TryAskPooled` follows the admission rules of `TryAsk`: it returns `false` when the inbox is full or the actor is shut down.
+
+- **Await the reply once.** After you await it, the reply object goes back to the pool. Don't await the same `ValueTask` again, and don't store it.
+- **Class reply actors only.** References of type `IActorRef<TActor, TRequest, TResponse>` have `TryAskPooled`. This includes round-robin and consistent-hash routers for those actors. Struct and aggregate references don't.
+- **There is no timeout or cancellation overload.** Use `Ask` when the caller must stop waiting after a deadline.
+- **Shutdown cancels the reply.** If the actor shuts down first, awaiting the reply throws `TaskCanceledException`. If the handler throws, awaiting the reply throws the same exception.
+- **Deferred replies need the pooled handle.** An actor that answers later through `ByPassReply` must complete `PooledHandle` for these requests. See [Deferred replies](./context#deferred-replies).
+
+The pooled path saves allocations. It doesn't make a single round trip faster. On .NET 8 (Apple Arm64, 8 logical cores, a handler that increments a counter), one-at-a-time `TryAskPooled` and `Ask` both took about 1.9 µs per round trip. See the [benchmark results](https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md).
 
 ## Related topics
 

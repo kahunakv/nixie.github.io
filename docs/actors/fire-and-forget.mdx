@@ -5,9 +5,9 @@ title: Fire-and-forget actors
 
 # Fire-and-forget actors
 
-Many messages are commands: record an event, update a counter, start a job. The caller does not need to wait for them. With `Send`, the caller enqueues the message and continues immediately, and the actor processes its messages one at a time, so its state needs no lock.
+Many messages are commands: record an event, update a counter, start a job. The caller doesn't need to wait for them. With `Send`, the caller enqueues the message and continues at once. The actor processes its messages one at a time. This means that its state needs no lock.
 
-Implement `IActor<TRequest>` for commands that do not produce a response.
+Implement `IActor<TRequest>` for commands that don't produce a response.
 
 ```csharp
 public sealed record Add(int Amount);
@@ -15,6 +15,10 @@ public sealed record Add(int Amount);
 public sealed class CounterActor : IActor<Add>
 {
     private int count;
+
+    public CounterActor(IActorContext<CounterActor, Add> context)
+    {
+    }
 
     public Task Receive(Add message)
     {
@@ -24,7 +28,7 @@ public sealed class CounterActor : IActor<Add>
 }
 ```
 
-The typed reference accepts only `Add`:
+The typed reference takes only `Add` messages. A message of another type is a compile error.
 
 ```csharp
 IActorRef<CounterActor, Add> counter =
@@ -35,7 +39,7 @@ counter.Send(new Add(3));
 
 ## Names and lookup
 
-Actor names are unique for an actor type within an `ActorSystem`. A name lets another component recover the same reference later:
+Actor names are unique for an actor type within an `ActorSystem`. A name lets another component get the same reference later with `Get`.
 
 ```csharp
 IActorRef<CounterActor, Add>? existing =
@@ -46,12 +50,28 @@ Names are not case-sensitive. Spawning the same actor type and name twice throws
 
 ## Constructor arguments
 
-Pass extra constructor arguments after the optional name:
+Extra arguments to `Spawn` go to the actor constructor, after the context. Pass them after the optional name.
 
 ```csharp
+public sealed class ConfiguredActor : IActor<Work>
+{
+    private readonly int batchSize;
+    private readonly string mode;
+
+    public ConfiguredActor(IActorContext<ConfiguredActor, Work> context, int batchSize, string mode)
+    {
+        this.batchSize = batchSize;
+        this.mode = mode;
+    }
+
+    public Task Receive(Work message) => Task.CompletedTask;
+}
+
 IActorRef<ConfiguredActor, Work> actor =
     system.Spawn<ConfiguredActor, Work>(null, 100, "mode-a");
 ```
+
+For an actor system created with `new ActorSystem()`, the constructor parameters must be the context followed by the arguments, in that order. If you pass a service provider to the actor system, Nixie can also fill the remaining parameters from the container. See [Dependency injection and logging](../patterns/dependency-injection).
 
 ## Related topics
 

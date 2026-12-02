@@ -6,9 +6,9 @@ description: Return from an HTTP request at once and let a Nixie actor send the 
 
 # Send emails in the background
 
-Sending an email through SMTP or a provider API often takes hundreds of milliseconds, sometimes seconds. If an endpoint awaits that call, the user waits too, and a slow provider makes your whole API slow. The usual shortcut, `_ = Task.Run(() => SendAsync(...))`, returns quickly but has no limit on concurrent sends, loses exceptions, and nothing waits for it when the app stops.
+Sending an email through SMTP or a provider API often takes hundreds of milliseconds, sometimes seconds. If an endpoint awaits that call, the user waits too. A slow provider then makes your API slow. The usual shortcut, `_ = Task.Run(() => SendAsync(...))`, returns quickly, but it doesn't limit concurrent sends and it loses exceptions. When the app stops, the host doesn't wait for those tasks.
 
-An actor gives you a small, explicit queue instead. The endpoint calls `Send`, which puts the message in the actor's inbox and returns at once. The actor sends the emails one at a time in the background, logs failures, and can drain its inbox when the app stops.
+An actor gives you a small, explicit queue instead. The endpoint calls `Send`, which puts the message in the actor's inbox and returns at once. The actor sends the emails one at a time in the background and logs failures. When the app stops, it can drain its inbox.
 
 ```mermaid
 sequenceDiagram
@@ -27,13 +27,13 @@ The response leaves before the email does. The provider's latency no longer appe
 
 ## Define the message and the actor
 
-The message carries everything the actor needs to send the email:
+The message carries everything the actor needs to send the email.
 
 ```csharp
 public sealed record SendEmail(string To, string Subject, string Body);
 ```
 
-`IEmailClient` stands for your own wrapper around SMTP or a provider SDK:
+`IEmailClient` stands for your own wrapper around SMTP or a provider SDK.
 
 ```csharp
 public interface IEmailClient
@@ -42,7 +42,7 @@ public interface IEmailClient
 }
 ```
 
-The actor implements `IActor<SendEmail>`, because the endpoint does not wait for a result:
+The endpoint doesn't wait for a result. This means that the actor implements `IActor<SendEmail>`.
 
 ```csharp
 using Microsoft.Extensions.Logging;
@@ -53,7 +53,10 @@ public sealed class EmailActor : IActor<SendEmail>
     private readonly IEmailClient emailClient;
     private readonly ILogger<EmailActor> logger;
 
-    public EmailActor(IEmailClient emailClient, ILogger<EmailActor> logger)
+    public EmailActor(
+        IActorContext<EmailActor, SendEmail> context,
+        IEmailClient emailClient,
+        ILogger<EmailActor> logger)
     {
         this.emailClient = emailClient;
         this.logger = logger;
@@ -73,11 +76,11 @@ public sealed class EmailActor : IActor<SendEmail>
 }
 ```
 
-Nixie builds the actor through your `IServiceProvider`, so `IEmailClient` and the logger come from the container. See [Dependency injection and logging](../patterns/dependency-injection).
+Nixie builds the actor through your `IServiceProvider`. It passes the actor context, and `IEmailClient` and the logger come from the container. See [Dependency injection and logging](../patterns/dependency-injection).
 
 ## Wire it into ASP.NET Core
 
-Register the actor system and the actor reference as singletons. The endpoint then receives the typed reference like any other service:
+Register the actor system and the actor reference as singletons. The endpoint then receives the typed reference like any other service.
 
 ```csharp
 using Nixie;
@@ -111,7 +114,7 @@ app.Run();
 public sealed record SignupRequest(string Email);
 ```
 
-The hosted service drains the actor's inbox when the app stops, so emails that were already accepted still go out:
+The hosted service below drains the actor's inbox when the app stops. Emails already in the inbox go out, up to the time limit.
 
 ```csharp
 using Nixie;
@@ -129,7 +132,7 @@ Keep the wait shorter than the host's `HostOptions.ShutdownTimeout`, or the host
 
 ## Retry failed sends
 
-Nixie does not retry a failed message. You can retry from the actor itself: schedule the same message again with a delay. The actor stays free to send other emails while the retry waits.
+Nixie does not retry a failed message. You can retry from the actor itself: schedule the same message again with a delay. The actor can send other emails while the retry waits.
 
 ```csharp
 using Microsoft.Extensions.Logging;
@@ -182,7 +185,7 @@ Nixie passes the [actor context](../actors/context) and resolves the other const
 
 ## Send several emails at once
 
-One actor sends one email at a time. If each send takes 500 ms, one actor handles about two emails per second. To send in parallel, put several copies of the actor behind a [router](../patterns/routers). A balancing router suits email well, because provider latency varies from one send to the next:
+One actor sends one email at a time. If each send takes 500 ms, one actor handles about two emails per second. To send in parallel, put several copies of the actor behind a [router](../patterns/routers). A balancing router suits email well. Provider latency varies from one send to the next, and the balancing router prefers an idle copy.
 
 ```csharp
 using Nixie;
@@ -193,11 +196,11 @@ builder.Services.AddSingleton<IActorRef<BalancingActor<EmailActor, SendEmail>, S
         "emails", instances: 4));
 ```
 
-Endpoints then take `IActorRef<BalancingActor<EmailActor, SendEmail>, SendEmail>` instead of the single actor's reference. The number of routees is your concurrency limit: four routees never send more than four emails at the same time. That protects the provider's rate limits, which `Task.Run` does not.
+Endpoints then take `IActorRef<BalancingActor<EmailActor, SendEmail>, SendEmail>` as their reference type. The number of routees is your concurrency limit: four routees send at most four emails at the same time. That protects the provider's rate limits, which `Task.Run` does not.
 
 ## Limit the backlog
 
-If the provider goes down, emails pile up in the inbox. A bounded inbox caps that backlog. When it is full, `Send` on a fire-and-forget actor throws `ActorBusyException`, and nothing is enqueued:
+If the provider goes down, emails pile up in the inbox. A bounded inbox caps that backlog. When it's full, `Send` on a fire-and-forget actor throws `ActorBusyException` and doesn't enqueue the message.
 
 ```csharp
 builder.Services.AddSingleton<IActorRef<EmailActor, SendEmail>>(sp =>
@@ -220,15 +223,15 @@ app.MapPost("/signup", (SignupRequest request, IActorRef<EmailActor, SendEmail> 
 });
 ```
 
-In Nixie 1.2.5, routers take no options, so a router's own inbox has no limit. If you need a bounded backlog, use a single bounded actor as shown. See [Backpressure and admission](../patterns/backpressure).
+In Nixie 1.4.0, routers take no options. A router's own inbox is unbounded. If you need a bounded backlog, use a single bounded actor as shown. See [Backpressure and admission](../patterns/backpressure).
 
 ## Important considerations
 
 - **Emails in the inbox live only in memory.** A crash, a deploy that kills the process, or a graceful shutdown that reaches its time limit loses them. For email that must be sent, such as a receipt, store it first (for example, with an outbox table) and use the actor only to send what is stored.
 - **`GracefulShutdownAll` waits for queued messages.** If the inbox is already empty, it does not wait for an email that the actor is sending at that moment.
-- **The handler runs outside the HTTP request.** `HttpContext` is not available, and `AsyncLocal` values do not flow into `Receive`. Put everything the actor needs, such as a correlation ID or the user's locale, in the message.
+- **The handler isn't part of the HTTP request.** `HttpContext` is not available, and `AsyncLocal` values do not flow into `Receive`. Put everything the actor needs, such as a correlation ID or the user's locale, in the message.
 - **The actor lives as long as the actor system.** Nixie creates it from the root service provider. Do not inject scoped services, such as an EF Core `DbContext`, into the constructor. Inject `IServiceScopeFactory` and create a scope for each message instead.
-- **A slow send holds the inbox.** The actor awaits each send before it starts the next one. Set a timeout on your email client, so one stuck connection does not stop all email.
+- **A slow send blocks the inbox.** The actor awaits each send before it starts the next one. Set a timeout on your email client. Otherwise, a single stuck connection stops all email.
 
 ## Related topics
 

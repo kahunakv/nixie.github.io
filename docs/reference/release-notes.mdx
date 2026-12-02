@@ -3,25 +3,36 @@ sidebar_position: 2
 title: Release notes
 ---
 
-# Nixie 1.2.5
+# Release notes
 
-Version 1.2.5 improves the hot send path and adds admission-aware request/response.
+These releases target `net8.0`. Code written for 1.2.5 compiles against 1.4.0, with one exception in 1.4.0: methods called directly on `ActorSystem.Scheduler` now return `ITimer`.
 
-- **Allocation-free actor wakeups.** Runners use `ThreadPool.UnsafeQueueUserWorkItem` and do not capture the sender's `ExecutionContext`.
-- **`TryAsk`.** Reply-capable references check inbox admission before allocating reply state for rejected work.
-- **Execution context isolation.** Handlers run on the default context instead of observing a timing-dependent sender context.
+## Nixie 1.4.0
 
-```csharp
-if (worker.TryAsk(request, out Task<Response?>? reply))
-{
-    Response? response = await reply;
-}
-else
-{
-    // Inbox at capacity or runner shut down. Nothing was enqueued.
-}
-```
+Version 1.4.0 adds [deterministic simulation](../patterns/deterministic-simulation). A test can give the actor system a fake clock and a dispatcher that the test pumps by hand. Timers and the order of actor turns then repeat from one run to the next.
 
-Control messages remain exempt from inbox bounds. If shutdown races with a successful admission, the returned reply task completes as canceled rather than hanging.
+- **`ActorSystemOptions`.** Pass these options to the new constructor `ActorSystem(serviceProvider, logger, options)`. They set the clock and the dispatcher, plus a seed for values that would be random. An actor system created with the old constructors works as before.
+- **`SimulationDispatcher`.** Actor turns wait in a queue until the host calls `RunNext()` or `RunUntilIdle()`. `Wait()` pumps this dispatcher on the calling thread.
+- **Stable string hashes.** `Hash.Get(string)` returns the same value in each process. Earlier versions used `string.GetHashCode()`, which .NET randomizes for each process.
+- **`ITimer` return types.** The public methods of `ActorScheduler` return `ITimer`. The scheduling methods on `ActorSystem` return `void`, as before.
 
-[Read the full release notes on GitHub](https://github.com/kahunakv/nixie/blob/main/RELEASE_NOTES_1.2.5.md)
+[Nixie 1.4.0 on NuGet](https://www.nuget.org/packages/Nixie/1.4.0)
+
+## Nixie 1.3.2
+
+The package is marked as trimmable and AOT-compatible. Nixie creates actors through reflection, and trim annotations now preserve their public constructors. For more information, see [Trimming and Native AOT](../getting-started#trimming-and-native-aot).
+
+## Nixie 1.3.1
+
+- `TryAskPooled` works through routers. In 1.3.0, a pooled ask that went through a router didn't complete.
+- The send and ask paths allocate less.
+
+## Nixie 1.3.0
+
+`TryAskPooled` is an admission-checked ask that returns a pooled `ValueTask`. Use it on hot request/response paths. For more information, see [Pooled asks](../actors/request-response#pooled-asks).
+
+## Nixie 1.2.5
+
+Version 1.2.5 added `TryAsk` and cut allocations on the send path. Handlers now run on the default `ExecutionContext`. This means that `AsyncLocal` values from the sender don't flow into `Receive`.
+
+[Nixie 1.2.5 release notes on GitHub](https://github.com/kahunakv/nixie/releases/tag/v1.2.5)

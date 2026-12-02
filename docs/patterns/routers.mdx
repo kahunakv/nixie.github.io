@@ -5,15 +5,15 @@ title: Routers
 
 # Routers
 
-One actor processes one message at a time. When the work is independent and one actor cannot keep up, a router spreads messages across several copies of the same actor, called routees. Callers keep one typed reference, and the router picks the routee.
+One actor processes one message at a time. When the work is independent and one actor can't keep up, a router spreads messages across several copies of the same actor, called routees. Callers keep one typed reference, and the router picks the routee.
 
-A router is itself an actor. Each message goes to the router's inbox first, then to a routee, so the router adds one extra hop.
+A router is itself an actor. Each message passes through the router's inbox before it reaches a routee, and that extra hop has a cost. On .NET 8 (Apple Arm64, 8 logical cores, a handler that increments a counter), a router with 4 routees moved 2.6 to 5.8 million messages per second. A direct `Send` moved 14 to 21 million. See the [benchmark results](https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md).
 
 Import `Nixie.Routers` to create routers.
 
 ## Round-robin
 
-A round-robin router sends each message to the next routee in turn:
+A round-robin router sends each message to the next routee in turn.
 
 ```csharp
 using Nixie.Routers;
@@ -29,24 +29,31 @@ You can ask Nixie to create the instances, or pass existing actor references.
 
 ## Consistent hashing
 
-Use a consistent-hash router when work with the same key must reach the same routee, for example so that one routee owns all state for one customer. Messages implement `IConsistentHashable`:
+Use a consistent-hash router when work with the same key must reach the same routee. In the example, all updates for one customer reach the same `CustomerActor`, which can then own that customer's state. Messages implement `IConsistentHashable`.
 
 ```csharp
-public sealed class WorkItem : IConsistentHashable
+using Nixie.Routers;
+using Nixie.Utils;
+
+public sealed record CustomerUpdate(string CustomerId, decimal Amount) : IConsistentHashable
 {
-    public required string Key { get; init; }
-    public int GetHash() => Key.GetHashCode();
+    public int GetHash() => Hash.Get(CustomerId);
 }
 
-var router = system.CreateConsistentHashRouter<WorkerActor, WorkItem>(
-    "hashed-workers", instances: 4);
+IActorRef<ConsistentHashActor<CustomerActor, CustomerUpdate>, CustomerUpdate> router =
+    system.CreateConsistentHashRouter<CustomerActor, CustomerUpdate>(
+        "customers", instances: 4);
+
+router.Send(new CustomerUpdate("customer-42", 10m));
 ```
 
-The router picks the routee from `GetHash()` and the number of routees. The routee list does not change after you create the router, so the same hash always reaches the same routee.
+The router picks the routee from `GetHash()` and the number of routees. The routee list doesn't change after you create the router. This means that the same hash reaches the same routee for the life of the router.
+
+Since Nixie 1.4.0, `Hash.Get(string)` returns the same value in each process. `string.GetHashCode()` changes from one process to the next, which moves keys to different routees on each run. A stable mapping makes logs and [simulation](./deterministic-simulation) results repeatable.
 
 ## Least busy
 
-A balancing router sends each message to a routee that is idle, or else to the routee with the fewest queued messages. Use it when message costs vary a lot, so a slow message does not hold up a queue that a round-robin router keeps filling:
+A balancing router sends each message to an idle routee if there is one. If all routees are busy, it picks the routee with the fewest queued messages. Use it when message costs vary a lot. A round-robin router would keep adding messages behind a slow one.
 
 ```csharp
 IActorRef<BalancingActor<WorkerActor, WorkItem>, WorkItem> router =
@@ -54,7 +61,7 @@ IActorRef<BalancingActor<WorkerActor, WorkItem>, WorkItem> router =
         "balanced-workers", instances: 4);
 ```
 
-The queue counts are approximate under concurrency, so the choice is a best effort. Balancing routers support fire-and-forget class actors only.
+Under concurrency, the queue counts are approximate. This means that the choice is a best effort. Balancing routers support fire-and-forget class actors only.
 
 ## Router variants
 
@@ -64,7 +71,7 @@ The queue counts are approximate under concurrency, so the choice is a best effo
 | Consistent hash | `CreateConsistentHashRouter` | `CreateConsistentHashRouterStruct` |
 | Balancing | `CreateBalancingRouter` (fire-and-forget only) | Not available |
 
-Round-robin and consistent-hash routers have overloads for fire-and-forget actors and for reply actors.
+Round-robin and consistent-hash routers have overloads for fire-and-forget actors and for reply actors. Routers take no `ActorRunnerOptions`, and their inbox is unbounded.
 
 ## Related topics
 

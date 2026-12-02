@@ -5,7 +5,7 @@ title: Lifecycle and scheduling
 
 # Lifecycle and scheduling
 
-Long-running services need periodic work, delayed work, and a clean stop. Nixie keeps timers next to the actors they feed: a timer sends an ordinary message to an actor, so the timer's work goes through the same inbox and needs no extra locking. Shutdown can wait for queued work to finish, so a service can stop without losing messages that were already accepted.
+Long-running services need periodic work and a clean stop. In Nixie, a timer sends an ordinary message to an actor. The timer's work goes through the actor's inbox like any other message and needs no extra locking. Graceful shutdown waits for queued work to finish. A service can then stop and lose none of the messages it already admitted.
 
 ## Timers
 
@@ -21,7 +21,9 @@ system.StopPeriodicTimer(counter, "counter-timer");
 system.StopAllTimers(counter);
 ```
 
-Struct variants use `ScheduleOnceStruct` and `StartPeriodicTimerStruct`.
+Struct variants use `ScheduleOnceStruct` and `StartPeriodicTimerStruct`. Aggregate actors don't support timers.
+
+Timers follow the actor system's clock, which is `TimeProvider.System` by default. A test can replace it with a fake clock. See [Deterministic simulation](./deterministic-simulation).
 
 ## Shutdown
 
@@ -33,26 +35,27 @@ bool graceful = await system.GracefulShutdown(
     counter, TimeSpan.FromSeconds(5));
 ```
 
-The two methods differ in what happens to queued messages:
+The two methods differ in what happens to queued messages.
 
 - `Shutdown` stops the actor at once and discards its queued messages. For reply actors, pending `Ask` calls are canceled.
 - `GracefulShutdown` waits until the inbox is empty, up to the time limit, then stops the actor. It returns `true` if the inbox emptied in time. On `false`, the remaining messages are discarded.
 
 Both methods also stop the actor's timers. Use `ShutdownStruct` or `GracefulShutdownStruct` for struct actors, and `ScheduleShutdown` to stop an actor after a delay.
 
-To stop every actor in the system, for example when your application stops:
+`GracefulShutdownAll` stops all actors in the system. Call it when your application stops.
 
 ```csharp
 await system.GracefulShutdownAll(TimeSpan.FromSeconds(10));
 ```
 
-Subscribe to `context.OnPostShutdown` for cleanup. It runs after the actor stops.
+Subscribe to `context.OnPostShutdown` for cleanup. Nixie raises it after the actor stops.
 
 ## Waiting for idle
 
-`await system.Wait()` waits until no actor has queued messages and no actor is processing one. Use it in tests and short programs. After 11 seconds, it logs a warning and returns, even if work is still pending. See [Behavior and guarantees](../actors/behavior#waiting-for-idle).
+`await system.Wait()` waits until no actor has queued messages and no actor is processing one. Use it in tests and short programs. After 11 seconds, it logs a warning and returns, even if work is pending. See [Behavior and guarantees](../actors/behavior#waiting-for-idle).
 
 ## Related topics
 
 - [Actor context](../actors/context)
 - [Behavior and guarantees](../actors/behavior)
+- [Deterministic simulation](./deterministic-simulation)

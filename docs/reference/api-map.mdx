@@ -7,14 +7,18 @@ title: API map
 
 Use this page to find the right interface and method. Each row links the need to the API that serves it.
 
-| Need | Interface | Spawn |
-| --- | --- | --- |
-| Class request, no reply | `IActor<TRequest>` | `Spawn` / `SpawnWithOptions` |
-| Class request and reply | `IActor<TRequest, TResponse>` | `Spawn` / `SpawnWithOptions` |
-| Struct request, no reply | `IActorStruct<TRequest>` | `SpawnStruct` / `SpawnStructWithOptions` |
-| Struct request and reply | `IActorStruct<TRequest, TResponse>` | `SpawnStruct` / `SpawnStructWithOptions` |
-| Batched requests | `IActorAggregate<TRequest>` | `SpawnAggregate` / `SpawnAggregateWithOptions` |
-| Batched requests and replies | `IActorAggregate<TRequest, TResponse>` | `SpawnAggregate` / `SpawnAggregateWithOptions` |
+## Actor kinds
+
+The constructor of each actor must take the context type in the last column.
+
+| Need | Interface | Spawn | Constructor context |
+| --- | --- | --- | --- |
+| Class request, no reply | `IActor<TRequest>` | `Spawn` / `SpawnWithOptions` | `IActorContext<TActor, TRequest>` |
+| Class request and reply | `IActor<TRequest, TResponse>` | `Spawn` / `SpawnWithOptions` | `IActorContext<TActor, TRequest, TResponse>` |
+| Struct request, no reply | `IActorStruct<TRequest>` | `SpawnStruct` / `SpawnStructWithOptions` | `IActorContextStruct<TActor, TRequest>` |
+| Struct request and reply | `IActorStruct<TRequest, TResponse>` | `SpawnStruct` / `SpawnStructWithOptions` | `IActorContextStruct<TActor, TRequest, TResponse>` |
+| Batched requests | `IActorAggregate<TRequest>` | `SpawnAggregate` / `SpawnAggregateWithOptions` | `IActorAggregateContext<TActor, TRequest>` |
+| Batched requests and replies | `IActorAggregate<TRequest, TResponse>` | `SpawnAggregate` / `SpawnAggregateWithOptions` | `IActorAggregateContext<TActor, TRequest, TResponse>` |
 
 ## Reference operations
 
@@ -24,8 +28,9 @@ Use this page to find the right interface and method. Each row links the need to
 | `Ask(message[, sender][, timeout][, cancellationToken])` | Reply actors | Enqueue and await a typed reply. |
 | `TrySend(message[, sender])` | Reply actors | Return whether a bounded actor admitted the message. |
 | `TryAsk(message[, sender], out reply)` | Reply actors | Check admission before allocating reply state. |
+| `TryAskPooled(message[, sender], out reply)` | Class reply actors | Check admission, then await a pooled `ValueTask` once. |
 
-Not every combination of the optional `Ask` arguments has an overload. Your IDE shows the exact list.
+Only some combinations of the optional `Ask` arguments have an overload. Your IDE shows the exact list.
 
 ## Actor system operations
 
@@ -36,6 +41,7 @@ Not every combination of the optional `Ask` arguments has an overload. Your IDE 
 | Lifecycle | `Shutdown*`, `GracefulShutdown*`, `GracefulShutdownAll`, `Wait` |
 | Scheduling | `ScheduleOnce*`, `StartPeriodicTimer*`, `StopPeriodicTimer`, `StopAllTimers`, `ScheduleShutdown` |
 | Routing | `CreateRoundRobinRouter*`, `CreateConsistentHashRouter*`, `CreateBalancingRouter` |
+| Simulation | `ActorSystemOptions`, `SimulationDispatcher`, `TimeProvider`, `CreateRandom` |
 
 ## Exceptions
 
@@ -43,6 +49,10 @@ Not every combination of the optional `Ask` arguments has an overload. Your IDE 
 | --- | --- |
 | `ActorBusyException` | A bounded inbox is full. Safe to retry. |
 | `AskTimeoutException` | An `Ask` with a timeout received no reply in time. |
-| `NixieException` | The API is used incorrectly. Examples: a duplicate actor name, a duplicate timer name, or a router with no routees. |
+| `OperationCanceledException` | The `CancellationToken` passed to `Ask` was canceled. |
+| `TaskCanceledException` | The actor shut down before it replied to an `Ask` or `TryAskPooled`. |
+| `NixieException` | The API is used incorrectly, for example a duplicate actor name or timer name. A router created from zero routees also throws it. |
+| `MissingMethodException` | `Spawn` found no constructor that takes the actor context. This happens when you didn't pass a service provider to the actor system. |
+| `InvalidOperationException` | `Spawn` found no constructor that it can fill from the actor context and the service provider. |
 
 The [source repository](https://github.com/kahunakv/nixie) is the definitive API reference for overloads and generic constraints.

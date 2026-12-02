@@ -5,9 +5,9 @@ title: Dependency injection and logging
 
 # Dependency injection and logging
 
-Actors usually need services: a repository, an HTTP client, a clock. Nixie builds actors through the same `IServiceProvider` that the rest of your application uses, so an actor declares its dependencies in its constructor like any other class. You do not need a separate hosting model.
+Actors usually need services: a repository, an HTTP client, a clock. Nixie builds actors through the `IServiceProvider` that the rest of your application uses. An actor declares its dependencies in its constructor like any other class.
 
-Pass an `IServiceProvider` to the actor system to resolve constructor dependencies:
+Pass the provider to the `ActorSystem` constructor.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
@@ -22,7 +22,23 @@ using ActorSystem system = new(provider);
 IActorRef<JobActor, RunJob> jobs = system.Spawn<JobActor, RunJob>();
 ```
 
-Nixie can combine a typed actor context, registered services, and extra arguments passed to `Spawn`.
+The actor constructor must take the typed actor context. The other parameters can be registered services or extra arguments passed to `Spawn`, in any order.
+
+```csharp
+public sealed class JobActor : IActor<RunJob>
+{
+    private readonly IClock clock;
+
+    public JobActor(IActorContext<JobActor, RunJob> context, IClock clock)
+    {
+        this.clock = clock;
+    }
+
+    public Task Receive(RunJob message) => Task.CompletedTask;
+}
+```
+
+If no constructor matches, `Spawn` throws `InvalidOperationException`. Nixie resolves an actor's services once, when it spawns the actor. Don't inject scoped services, such as an EF Core `DbContext`. Inject `IServiceScopeFactory` and create a scope for each message.
 
 ## Logging
 
@@ -34,7 +50,6 @@ using ActorSystem system = new(
     logger: loggerFactory.CreateLogger("Nixie"));
 ```
 
-Actors that request a context can access the same logger through `context.Logger`.
+Actors reach the same logger through `context.Logger`.
 
-Pass a logger in production. Nixie reports exceptions thrown by `Receive` only through this logger. See [Behavior and guarantees](../actors/behavior#errors-in-a-handler).
-
+Pass a logger in production. Nixie logs exceptions thrown by `Receive` through this logger and nowhere else. See [Behavior and guarantees](../actors/behavior#errors-in-a-handler).

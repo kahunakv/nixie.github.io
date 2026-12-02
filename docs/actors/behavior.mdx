@@ -6,13 +6,13 @@ description: Ordering, delivery, errors, timeouts, and shutdown behavior for Nix
 
 # Behavior and guarantees
 
-Actors remove locks from your code, but only if you know exactly what the framework promises. This page lists the rules that every Nixie actor follows, and the places where a message can be lost.
+Actors remove locks from your code. To rely on them, you need to know what Nixie guarantees. This page lists the rules that apply to all actor kinds and the cases where a message can be lost.
 
 ## One message at a time
 
-An actor processes one message at a time. Nixie awaits `Receive` before it starts the next message, so a handler that awaits I/O also holds back the rest of the inbox. Fields inside the actor need no lock, as long as only the actor touches them.
+An actor processes one message at a time. Nixie awaits `Receive` before it starts the next message. This means that a handler that awaits I/O also delays the rest of the inbox. The actor's fields need no lock, as long as only the actor touches them.
 
-Different actors run in parallel on the .NET thread pool.
+Different actors run in parallel on the .NET thread pool. A [`SimulationDispatcher`](../patterns/deterministic-simulation) is the exception: with it, actor turns happen one at a time on the thread that pumps the dispatcher.
 
 ## Message order
 
@@ -22,34 +22,32 @@ Each actor delivers messages in the order they entered its inbox (first in, firs
 
 ## Delivery is in-process only
 
-The inbox lives in memory. Nixie does not store messages, retry them, or send them to another process. A queued message is lost when:
+The inbox is in memory. Nixie doesn't store messages on disk and doesn't retry them. A queued message is lost in these cases.
 
 - The actor shuts down with `Shutdown`, or `GracefulShutdown` reaches its time limit.
 - The process exits.
 - The inbox is full and the message was sent with `Send` to a reply actor. See [Backpressure and admission](../patterns/backpressure).
 
-A `Send` to an actor that is already shut down does nothing. For a reply actor, `Ask` returns a canceled task in that case, and queued `Ask` calls are canceled at shutdown.
+A `Send` to an actor that has shut down is dropped. For a reply actor, `Ask` returns a canceled task in that case, and queued `Ask` calls are canceled at shutdown.
 
 ## Errors in a handler
 
-Nixie has no supervision tree, and it does not restart actors. When `Receive` throws:
+Nixie doesn't restart actors. When `Receive` throws, Nixie logs the exception through the logger that you pass to `ActorSystem`. If you don't pass a logger, the exception isn't recorded anywhere. The actor then goes on to the next message, with its fields as the handler left them.
 
-- Nixie logs the exception through the logger that you pass to `ActorSystem`. Without a logger, nothing reports the exception.
-- The actor keeps its state and processes the next message.
-- For `Ask`, the returned task fails with the same exception, so the caller sees it. For an aggregate reply actor, every request in the batch that has no reply yet fails with that exception.
+Awaiting the `Ask` task throws the same exception. For an aggregate reply actor, the exception goes to each request in the batch that didn't get a reply yet.
 
-Catch exceptions inside `Receive` when a failure must change the actor's state.
+Catch exceptions in `Receive` when a failure must change the actor's state.
 
 ## Ask timeouts and cancellation
 
 An `Ask` with a timeout throws `AskTimeoutException` when no reply arrives in time. An `Ask` with a `CancellationToken` throws `OperationCanceledException` when the token is canceled.
 
-What happens to the request depends on when the timeout or cancellation occurs:
+What happens to the request depends on when the timeout or cancellation occurs.
 
-- If the message is still in the inbox, the actor skips it, and the handler never runs.
-- If the handler already started, it runs to completion, and Nixie discards the reply.
+- If the message is waiting in the inbox, the actor skips it.
+- If the handler has started, Nixie discards the reply once the handler finishes.
 
-So a timeout does not prove that the work did not happen. Make the handler safe to repeat if callers retry after a timeout.
+This means that a timeout doesn't prove the work didn't happen. Make the handler safe to repeat if callers retry after a timeout.
 
 ## Actor names
 
@@ -57,10 +55,11 @@ Names are not case-sensitive: Nixie converts each name to lowercase. A name is u
 
 ## Waiting for idle
 
-`ActorSystem.Wait()` returns when no actor has queued messages and no actor is processing one. It is meant for tests and short programs. It does not wait for messages that timers will send later. After 11 seconds, `Wait()` logs a warning and returns, even if work is still pending.
+`ActorSystem.Wait()` returns when no actor has queued messages and no actor is processing one. It's meant for tests and short programs. It doesn't wait for messages that timers will send later. After 11 seconds, `Wait()` logs a warning and returns, even if work is pending. With a `SimulationDispatcher`, `Wait()` pumps the dispatcher on the calling thread.
 
 ## Related topics
 
 - [Backpressure and admission](../patterns/backpressure)
 - [Lifecycle and scheduling](../patterns/lifecycle-and-scheduling)
 - [Request and response](./request-response)
+- [Deterministic simulation](../patterns/deterministic-simulation)

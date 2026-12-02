@@ -1,6 +1,6 @@
 {
   "name": "nixie-docs",
-  "version": "1.2.5",
+  "version": "1.4.0",
   "description": "Documentation for the Nixie actor framework",
   "private": true,
   "scripts": {

@@ -5,11 +5,11 @@ title: Backpressure and admission
 
 # Backpressure and admission
 
-By default, an actor's inbox has no limit. If producers send faster than the actor can process, the backlog grows until memory runs out, and latency grows with it. A bounded inbox stops that: when the inbox is full, Nixie rejects new messages, and the caller decides whether to back off, retry, or shed the work. This works like `BoundedChannelOptions.Capacity` on a `Channel<T>`, but the caller also learns whether each message was admitted.
+By default, an actor's inbox is unbounded. If producers send faster than the actor can process, the backlog and the latency grow until memory is exhausted. A bounded inbox sets a limit. When the inbox is full, new messages don't get in, and the caller can back off or shed the work. This works like `BoundedChannelOptions.Capacity` on a `Channel<T>`, but the caller also learns whether each message was admitted.
 
 ## Bound an inbox
 
-Every actor type can bound its inbox. Use a `*WithOptions` spawn method with `ActorRunnerOptions.MaxInboxSize`:
+Each spawn method has a `*WithOptions` form that takes `ActorRunnerOptions`. Set `MaxInboxSize` to bound the inbox.
 
 ```csharp
 IActorRef<WorkerActor, WorkItem, WorkResult> worker =
@@ -18,7 +18,7 @@ IActorRef<WorkerActor, WorkItem, WorkResult> worker =
         new ActorRunnerOptions { MaxInboxSize = 1_000 });
 ```
 
-The other spawn methods have the same form: `SpawnStructWithOptions` and `SpawnAggregateWithOptions`.
+Struct and aggregate actors use `SpawnStructWithOptions` and `SpawnAggregateWithOptions`. Routers take no options. A router's own inbox is unbounded.
 
 ## What happens when the inbox is full
 
@@ -26,18 +26,19 @@ The behavior depends on whether the actor returns a reply.
 
 | Operation | Fire-and-forget actors | Reply actors |
 | --- | --- | --- |
-| `Send` | Throws `ActorBusyException` | Drops the message without an error |
-| `Ask` | Not available | The returned task fails with `ActorBusyException` |
+| `Send` | Throws `ActorBusyException` | Drops the message silently |
+| `Ask` | Not available | Awaiting the task throws `ActorBusyException` |
 | `TrySend` | Not available | Returns `false` |
 | `TryAsk` | Not available | Returns `false` and allocates no reply state |
+| `TryAskPooled` | Not available | Returns `false` (class reply actors only) |
 
-Fire-and-forget actors implement `IActor<TRequest>`, `IActorStruct<TRequest>`, or `IActorAggregate<TRequest>`. Reply actors implement the two-parameter versions of those interfaces.
+Fire-and-forget actors implement a one-parameter interface, such as `IActor<TRequest>`. Reply actors implement the two-parameter version, such as `IActor<TRequest, TResponse>`.
 
 :::warning[`Send` to a full reply actor loses the message]
 On a bounded reply actor, `Send` does not report rejection. Use `TrySend` when you must know whether the actor admitted the message.
 :::
 
-A rejected message never entered the inbox, so it is safe to retry. `ActorBusyException` is thrown only for capacity, not for errors inside the actor.
+A rejected message didn't enter the inbox. You can retry it safely. `ActorBusyException` is thrown for a full inbox and for no other reason.
 
 ```csharp
 if (!worker.TrySend(new WorkItem("job-1")))
@@ -51,11 +52,11 @@ if (worker.TryAsk(new WorkItem("job-2"), out Task<WorkResult?>? reply))
 }
 ```
 
-`TrySend` and `TryAsk` also return `false` when the actor is shut down.
+The `Try*` methods also return `false` when the actor is shut down.
 
 ## Priority control messages
 
-Some messages must never wait behind a backlog, or be rejected by it. For example, a message that completes or cancels work the actor already accepted. Mark these as control messages with `IsControlMessage`:
+Some messages shouldn't wait behind a backlog or be turned away by it. A message that cancels work the actor already admitted is one example. Mark these messages as control messages with `IsControlMessage`.
 
 ```csharp
 public abstract record JobMessage;
@@ -69,15 +70,11 @@ new ActorRunnerOptions<JobMessage>
 };
 ```
 
-Control messages behave as follows:
-
-- The inbox limit does not apply to them on a live actor.
-- They are delivered before ordinary messages that are already queued.
-- Order is first in, first out within control messages, and within ordinary messages. Between the two groups, order is not preserved.
+On a live actor, the inbox limit doesn't apply to control messages. They're delivered before ordinary messages that are already queued. Within each group, order is first in, first out. Between the two groups, order isn't preserved.
 
 Only reply actors support control messages. Fire-and-forget actors ignore `IsControlMessage`.
 
-`ActorRunnerOptions<TRequest>` passes the message to `IsControlMessage` as its real type. Use it for struct messages: the non-generic `ActorRunnerOptions` passes the message as `object`, which boxes a struct on every call.
+`ActorRunnerOptions<TRequest>` passes the message to `IsControlMessage` as its real type. Use it for struct messages. The non-generic `ActorRunnerOptions` passes the message as `object`, which boxes a struct on each call.
 
 ## Related topics
 

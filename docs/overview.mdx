@@ -5,9 +5,9 @@ title: Why Nixie?
 description: A lightweight, strongly typed actor model for C# and .NET.
 ---
 
-# Typed actors, without the heavy runtime
+# Typed actors, no runtime to operate
 
-Nixie is a small in-process actor framework built on the .NET Task Parallel Library. Actors own their state, process messages asynchronously, and communicate through strongly typed references.
+Nixie is a small in-process actor framework built on the .NET Task Parallel Library. Each actor owns its state and processes one message at a time. Callers talk to an actor through a strongly typed reference.
 
 ```text
 caller ── typed message ──▶ actor inbox ──▶ Receive(message)
@@ -16,36 +16,37 @@ caller ── typed message ──▶ actor inbox ──▶ Receive(message)
 
 ## What is an actor?
 
-Shared mutable state usually needs a `lock`, and every caller must remember to take it. An actor turns that around. The state lives inside the actor, and the actor processes one message at a time from its inbox, a queue that belongs to that actor. Callers send messages instead of touching the state, so the actor needs no lock.
+Shared mutable state usually needs a `lock`, and a caller that forgets to take it causes a race. An actor turns that around. The actor owns the state and processes one message at a time from its inbox, a queue that belongs to that actor. Callers send messages to the actor and don't touch the state. This means that the actor needs no lock.
 
-If you have written a `Channel<T>` with a single consumer loop that owns some state, you have built an actor by hand. Nixie gives you that pattern with typed references, request/response, lookup by name, timers, routers, and shutdown already in place.
+If you have written a `Channel<T>` with a single consumer loop that owns some state, you have built an actor by hand. Nixie packages that pattern and adds typed replies and lifecycle management.
 
 ## What you get
 
-- **Compile-time contracts.** Request and response types are part of every actor interface and reference.
+- **Compile-time contracts.** Request and response types are part of the actor interface and the actor reference. A message of the wrong type is a compile error.
 - **Two messaging styles.** Use `Send` for fire-and-forget work or `Ask` for a typed response.
-- **Explicit overload behavior.** Bound an inbox, check admission with `TrySend` or `TryAsk`, and prioritize control messages.
-- **Useful actor variants.** Class, struct-message, aggregate, and router APIs cover common performance and distribution patterns.
-- **Managed lifecycle.** Name and look up actors, schedule messages, stop timers, shut actors down gracefully, and wait for pending work.
-- **Familiar .NET integration.** Constructor injection and `Microsoft.Extensions.Logging` work without a separate hosting model.
+- **Explicit overload behavior.** Bound an inbox and check admission with `TrySend` or `TryAsk`. Control messages skip ahead of a backlog.
+- **Actor variants for speed.** Struct actors avoid boxing. Aggregate actors process queued messages in batches, and routers spread work across copies of an actor.
+- **Managed lifecycle.** Look up actors by name and schedule messages on timers. Graceful shutdown lets queued work finish before an actor stops.
+- **Repeatable tests.** A fake clock and a dispatcher that you pump by hand make timer and ordering tests deterministic.
+- **Familiar .NET integration.** Actors get services through constructor injection and log through `Microsoft.Extensions.Logging`. There is no separate host to run.
 
 ## When Nixie fits
 
-Nixie is a good fit when a single .NET process needs isolated mutable state, serialized per-actor work, or high-volume message passing without coordinating locks by hand. It does not provide cluster membership, remote transport, or durable message storage; choose a distributed actor runtime when those are requirements.
+Nixie fits when one .NET process has mutable state that many tasks update concurrently. Each actor owns a piece of that state and serializes access to it. Nixie doesn't send messages between processes and doesn't store them on disk. If you need either, choose a distributed actor runtime such as Orleans or Akka.NET.
 
 ## Compared with alternatives
 
 | Option | What it gives you | Choose it over Nixie when |
 | --- | --- | --- |
-| `Channel<T>`, TPL Dataflow | Fast queues and blocks. You write the consumer loop, state ownership, replies, and lifecycle yourself. | You need one queue, not many independent actors with replies and lookup. |
-| Akka.NET, Proto.Actor | Full actor toolkits with supervision hierarchies, remoting, and clustering. | Actors must span machines, or you want a parent actor to restart a failed child. |
+| `Channel<T>`, TPL Dataflow | Fast queues and processing blocks. You write the consumer loop and the reply and shutdown logic yourself. | You need a single queue and don't need replies or lookup by name. |
+| Akka.NET, Proto.Actor | Full actor toolkits. Supervision restarts failed actors, and remoting connects actors on different machines. | Actors must span machines, or you want a parent actor to restart a failed child. |
 | Microsoft Orleans | Virtual actors (grains) that the runtime activates on demand across a cluster, with pluggable state storage. | You need actors that are distributed and keep their state across restarts. |
 
-Nixie stays in one process and has no supervision tree. An exception in a handler is logged, and the actor keeps processing messages. See [Behavior and guarantees](./actors/behavior).
+Nixie is in-process only, and a supervisor doesn't restart failed actors. When a handler throws, Nixie logs the exception and the actor goes on to the next message. See [Behavior and guarantees](./actors/behavior).
 
 ## Requirements
 
-- .NET SDK 8.0 or later
-- Nullable reference types are recommended
+- .NET 8 or later. The package targets `net8.0`.
+- Nullable reference types are recommended.
 
 [Install Nixie and build your first actor →](./getting-started)

@@ -5,11 +5,11 @@ title: Struct and aggregate actors
 
 # Struct and aggregate actors
 
-Two actor variants trade a little flexibility for speed. Struct actors take value-type messages, so a busy actor does not allocate a heap object for every message. Aggregate actors take many queued messages at once, so a handler can write one batch instead of many single rows.
+Two actor variants trade a little flexibility for speed. Struct actors take value-type messages. A busy struct actor doesn't allocate a heap object per message. Aggregate actors take the queued messages as one list. A handler can then write them as one batch.
 
 ## Struct messages
 
-Use the struct interfaces and `SpawnStruct` when request or response messages are value types:
+Use the struct interfaces and `SpawnStruct` when request or response messages are value types. The constructor takes `IActorContextStruct<TActor, TRequest, TResponse>`.
 
 ```csharp
 public readonly record struct Add(int Left, int Right);
@@ -17,6 +17,10 @@ public readonly record struct Sum(int Value);
 
 public sealed class CalculatorActor : IActorStruct<Add, Sum>
 {
+    public CalculatorActor(IActorContextStruct<CalculatorActor, Add, Sum> context)
+    {
+    }
+
     public Task<Sum> Receive(Add message) =>
         Task.FromResult(new Sum(message.Left + message.Right));
 }
@@ -29,22 +33,30 @@ Sum sum = await calculator.Ask(new Add(2, 3));
 
 ## Aggregate actors
 
-Aggregate actors receive queued requests in batches. They are useful when processing many items together is cheaper than paying the per-item cost:
+Aggregate actors receive queued requests in batches. They're useful when processing many items together is cheaper than paying the per-item cost. `IBatchStore` stands for your own storage service, resolved from the container.
 
 ```csharp
 public sealed class BatchWriter : IActorAggregate<WriteItem>
 {
-    public Task Receive(List<WriteItem> messages) => storage.WriteBatch(messages);
+    private readonly IBatchStore store;
+
+    public BatchWriter(IActorAggregateContext<BatchWriter, WriteItem> context, IBatchStore store)
+    {
+        this.store = store;
+    }
+
+    public Task Receive(List<WriteItem> messages) => store.WriteBatch(messages);
 }
 
 IActorRefAggregate<BatchWriter, WriteItem> writer =
     system.SpawnAggregate<BatchWriter, WriteItem>();
 ```
 
-Aggregate request/response actors implement `IActorAggregate<TRequest, TResponse>` and receive a `List<ActorMessageReply<TRequest, TResponse>>`, allowing each request to complete its own reply.
+Aggregate request/response actors implement `IActorAggregate<TRequest, TResponse>`. They receive a `List<ActorMessageReply<TRequest, TResponse>>`, and each item carries the reply for one request.
+
+For a complete example, see [Batch analytics events](../guides/batch-analytics-events).
 
 ## Related topics
 
 - [Backpressure and admission](./backpressure)
 - [Routers](./routers)
-

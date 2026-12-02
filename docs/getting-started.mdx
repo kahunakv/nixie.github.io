@@ -14,9 +14,9 @@ dotnet add package Nixie
 
 Nixie targets `net8.0`. Add `using Nixie;` wherever you define or spawn actors.
 
-## Define a message and actor
+## Define a message and an actor
 
-An actor that does not return a response implements `IActor<TRequest>`:
+An actor that doesn't return a response implements `IActor<TRequest>`. `GreeterActor` prints a greeting for each `Greet` message it receives.
 
 ```csharp
 using Nixie;
@@ -25,6 +25,10 @@ public sealed record Greet(string Name);
 
 public sealed class GreeterActor : IActor<Greet>
 {
+    public GreeterActor(IActorContext<GreeterActor, Greet> context)
+    {
+    }
+
     public Task Receive(Greet message)
     {
         Console.WriteLine($"Hello, {message.Name}!");
@@ -32,6 +36,8 @@ public sealed class GreeterActor : IActor<Greet>
     }
 }
 ```
+
+Nixie passes each actor its [context](./actors/context) through the constructor. Declare a public constructor that takes the typed context, even if the actor doesn't use it. If no constructor takes the context, `Spawn` throws `MissingMethodException`. With a service provider, it throws `InvalidOperationException`.
 
 ## Spawn and send
 
@@ -45,11 +51,17 @@ greeter.Send(new Greet("Nixie"));
 await system.Wait();
 ```
 
-`Send` returns immediately. `Wait()` is useful in short-lived programs and tests because it waits until the current actor queues are idle.
+`Send` returns immediately. `Wait()` returns when no actor has queued work, which makes it useful in tests and short-lived programs.
 
 :::tip[Choose the contract first]
 Use `IActor<TRequest>` when delivery is fire-and-forget. Use `IActor<TRequest, TResponse>` when the caller needs a reply. The corresponding actor reference exposes the right operations at compile time.
 :::
+
+## Trimming and Native AOT
+
+Nixie 1.3.2 and later work in trimmed apps. Nixie creates actors through reflection, and trim annotations on the spawn methods preserve the public constructors of your actor types. The Nixie CI publishes a fully trimmed app that spawns each kind of actor and treats trim warnings as errors.
+
+The package is also marked as AOT-compatible, which turns on the AOT analyzers when the library builds. The CI doesn't publish a Native AOT app. Test your own AOT build before you depend on it.
 
 ## Next steps
 

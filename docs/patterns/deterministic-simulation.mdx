@@ -1,0 +1,147 @@
+---
+sidebar_position: 6
+title: Deterministic simulation
+description: Test actors with a fake clock, a dispatcher that you pump by hand, and a seed.
+---
+
+# Deterministic simulation
+
+Tests of concurrent code tend to be slow or flaky. A test of a 30-second timer either waits 30 seconds or changes the interval. A test of two actors that talk to each other depends on how the thread pool schedules them. If it fails one time in a hundred, you can't replay the failure.
+
+Since Nixie 1.4.0, an actor system can use a fake clock and a dispatcher that the test pumps by hand. Timers fire when the test advances the clock. Actor turns happen when the test pumps the dispatcher, on the test's thread. With a seeded dispatcher, the order of actor turns is random, and the same seed gives the same order. If you already test your own code with `FakeTimeProvider`, this brings your actors under the same control.
+
+## Quick example
+
+The example uses `FakeTimeProvider` from the `Microsoft.Extensions.TimeProvider.Testing` package.
+
+```bash
+dotnet add package Microsoft.Extensions.TimeProvider.Testing
+```
+
+`HeartbeatActor` adds each `Tick` it receives to a list. The test passes that list as a spawn argument.
+
+```csharp
+using Nixie;
+
+public sealed record Tick;
+
+public sealed class HeartbeatActor : IActor<Tick>
+{
+    private readonly List<Tick> received;
+
+    public HeartbeatActor(IActorContext<HeartbeatActor, Tick> context, List<Tick> received)
+    {
+        this.received = received;
+    }
+
+    public Task Receive(Tick message)
+    {
+        received.Add(message);
+        return Task.CompletedTask;
+    }
+}
+```
+
+The test starts a 30-second periodic timer and advances the fake clock by two minutes. It completes in milliseconds, and it gives the same result on each run.
+
+```csharp
+using Microsoft.Extensions.Time.Testing;
+using Nixie;
+using Xunit;
+
+public sealed class HeartbeatTests
+{
+    [Fact]
+    public void TimerFollowsTheFakeClock()
+    {
+        FakeTimeProvider clock = new();
+        SimulationDispatcher dispatcher = new();
+        List<Tick> received = [];
+
+        using ActorSystem system = new(null, null, new ActorSystemOptions
+        {
+            TimeProvider = clock,
+            Dispatcher = dispatcher
+        });
+
+        IActorRef<HeartbeatActor, Tick> heartbeat =
+            system.Spawn<HeartbeatActor, Tick>("heartbeat", received);
+
+        system.StartPeriodicTimer(
+            heartbeat, "beat", new Tick(),
+            initialDelay: TimeSpan.FromSeconds(30),
+            interval: TimeSpan.FromSeconds(30));
+
+        dispatcher.RunUntilIdle();
+        Assert.Empty(received);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        dispatcher.RunUntilIdle();
+        Assert.Equal(4, received.Count);
+    }
+}
+```
+
+## How it works
+
+The test controls two things: the clock and the dispatcher. Advancing the clock makes the timer send its messages. Pumping the dispatcher delivers them.
+
+```mermaid
+sequenceDiagram
+    participant Test
+    participant Clock as FakeTimeProvider
+    participant Queue as SimulationDispatcher
+    participant Heartbeat as HeartbeatActor
+    Test->>Clock: Advance(2 minutes)
+    Clock->>Heartbeat: Timer sends Tick 4 times
+    Heartbeat->>Queue: Turn waits in the queue
+    Test->>Queue: RunUntilIdle()
+    Queue->>Heartbeat: Receive(Tick) 4 times, on the test thread
+```
+
+Three properties of `ActorSystemOptions` set up the simulation. Each one is optional. Leave all three unset in production.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `TimeProvider` | `TimeProvider.System` | Timers and deadlines use this clock. This covers scheduler timers and the time limits of `Ask` and `GracefulShutdown`. |
+| `Dispatcher` | `ThreadPoolActorDispatcher` | Decides where actor turns happen. `SimulationDispatcher` queues them until the host calls `RunNext()` or `RunUntilIdle()`. |
+| `Seed` | `null` | Unnamed actors get counter names such as `$1` and `$2`. `ActorSystem.CreateRandom()` returns generators seeded from this value, and the balancing router uses them. |
+
+The options apply to all actor kinds, including routers.
+
+## Explore orderings with a seed
+
+By default, `SimulationDispatcher` takes queued turns in the order they arrive. Give it a seed, and it picks the next turn at random from that seed. The messages of one actor keep their order in both cases.
+
+With `oneMessagePerTurn: true`, each turn delivers one message, or one batch for an aggregate actor. A seeded dispatcher can then interleave the messages of different actors one by one. Run the same scenario with many seeds. When one seed fails, that seed reproduces the failure.
+
+```csharp
+for (int seed = 0; seed < 500; seed++)
+{
+    SimulationDispatcher dispatcher = new(seed, oneMessagePerTurn: true);
+
+    using ActorSystem system = new(null, null, new ActorSystemOptions
+    {
+        Dispatcher = dispatcher,
+        Seed = seed
+    });
+
+    // Spawn the actors, send the scenario's messages, call dispatcher.RunUntilIdle(),
+    // and check the invariant. Include the seed in the failure message.
+}
+```
+
+## Important considerations
+
+- **Actor code must use the system's clock and random source.** `DateTime.UtcNow` and `Random.Shared` read the real clock and an unseeded generator. Use `context.ActorSystem.TimeProvider.GetUtcNow()` and `context.ActorSystem.CreateRandom()`.
+- **Some continuations leave the dispatcher.** `SimulationDispatcher` is also a `SynchronizationContext`. An `await` in a handler continues through its queue, including an `await` on an `Ask` to another actor. Code after `ConfigureAwait(false)` or in `Task.Run` continues on the thread pool, and that part isn't deterministic. Replace real I/O with fakes in these tests.
+- **Pump from one thread at a time.** Any thread can send messages, but call `RunNext()` and `RunUntilIdle()` from one thread at a time. Handlers execute on the pumping thread, with that thread's `ExecutionContext`.
+- **`Ask` timeouts follow the fake clock.** An `Ask` with a timeout throws `AskTimeoutException` once the test advances the clock past the timeout.
+- **`Wait()` pumps the dispatcher.** `await system.Wait()` delivers queued turns on the calling thread. Its 11-second safety limit uses the real clock. A fake clock doesn't move while the host waits.
+- **Use `Hash.Get` for consistent-hash keys.** `string.GetHashCode()` changes from one process to the next. `Hash.Get(string)` from `Nixie.Utils` returns the same value in each process. See [Routers](./routers#consistent-hashing).
+
+## Related topics
+
+- [Lifecycle and scheduling](./lifecycle-and-scheduling)
+- [Behavior and guarantees](../actors/behavior)
+- [Routers](./routers)

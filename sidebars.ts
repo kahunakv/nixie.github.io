@@ -20,6 +20,7 @@ const sidebars: SidebarsConfig = {
         'patterns/routers',
         'patterns/lifecycle-and-scheduling',
         'patterns/dependency-injection',
+        'patterns/deterministic-simulation',
       ],
     },
     {
