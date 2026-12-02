@@ -223,7 +223,7 @@ app.MapPost("/signup", (SignupRequest request, IActorRef<EmailActor, SendEmail> 
 });
 ```
 
-In Nixie 1.4.0, routers take no options. A router's own inbox is unbounded. If you need a bounded backlog, use a single bounded actor as shown. See [Backpressure and admission](../patterns/backpressure).
+In Nixie 2.0.0, routers take no options. A router's own inbox is unbounded. If you need a bounded backlog, use a single bounded actor as shown. See [Backpressure and admission](../patterns/backpressure).
 
 ## Important considerations
 

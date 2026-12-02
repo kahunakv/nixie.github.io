@@ -7,7 +7,7 @@ title: Routers
 
 One actor processes one message at a time. When the work is independent and one actor can't keep up, a router spreads messages across several copies of the same actor, called routees. Callers keep one typed reference, and the router picks the routee.
 
-A router is itself an actor. Each message passes through the router's inbox before it reaches a routee, and that extra hop has a cost. On .NET 8 (Apple Arm64, 8 logical cores, a handler that increments a counter), a router with 4 routees moved 2.6 to 5.8 million messages per second. A direct `Send` moved 14 to 21 million. See the [benchmark results](https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md).
+A router is itself an actor. Each message passes through the router's inbox before it reaches a routee, and that extra hop has a cost. On .NET 11 (Apple M3, 8 logical cores, a handler that increments a counter), a router with 4 routees moved 2.8 to 4.7 million messages per second. That's 7 to 10 times less than a direct `Send`. See the [benchmark results](https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md).
 
 Import `Nixie.Routers` to create routers.
 

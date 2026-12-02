@@ -91,7 +91,7 @@ if (users.TryAskPooled(new LookupUser(id), out ValueTask<UserView?> reply))
 - **Shutdown cancels the reply.** If the actor shuts down first, awaiting the reply throws `TaskCanceledException`. If the handler throws, awaiting the reply throws the same exception.
 - **Deferred replies need the pooled handle.** An actor that answers later through `ByPassReply` must complete `PooledHandle` for these requests. See [Deferred replies](./context#deferred-replies).
 
-The pooled path saves allocations. It doesn't make a single round trip faster. On .NET 8 (Apple Arm64, 8 logical cores, a handler that increments a counter), one-at-a-time `TryAskPooled` and `Ask` both took about 1.9 µs per round trip. See the [benchmark results](https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md).
+The pooled path saves allocations. It doesn't make a single round trip faster. On .NET 11 (Apple M3, 8 logical cores, a handler that increments a counter), a one-at-a-time `Ask` took about 1.7 µs per round trip, and `TryAskPooled` took about 2.0 µs. The benchmark ran two trials, which isn't enough to confirm that gap. See the [benchmark results](https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md).
 
 ## Related topics
 

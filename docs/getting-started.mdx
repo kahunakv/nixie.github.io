@@ -12,7 +12,7 @@ description: Install Nixie and send your first typed actor message.
 dotnet add package Nixie
 ```
 
-Nixie targets `net8.0`. Add `using Nixie;` wherever you define or spawn actors.
+Nixie 2.0.0 targets `net10.0` and `net11.0`. On .NET 8 or .NET 9, use Nixie 1.4.0, which has the same API. Add `using Nixie;` wherever you define or spawn actors.
 
 ## Define a message and an actor
 
@@ -59,7 +59,26 @@ Use `IActor<TRequest>` when delivery is fire-and-forget. Use `IActor<TRequest, T
 
 ## Trimming and Native AOT
 
-Nixie 1.3.2 and later work in trimmed apps. Nixie creates actors through reflection, and trim annotations on the spawn methods preserve the public constructors of your actor types. The Nixie CI publishes a fully trimmed app that spawns each kind of actor and treats trim warnings as errors.
+Nixie 1.3.2 and later work in trimmed apps. Nixie creates actors through reflection, and trim annotations on the spawn methods preserve the public constructors of your actor types. The Nixie CI publishes a fully trimmed app for `net10.0` and `net11.0`. The app spawns each kind of actor and treats trim warnings as errors.
+
+A generic method that forwards a type parameter as `TActor` needs the same annotation. If it's missing, the build shows warning IL2091 when trim analysis is on.
+
+```csharp
+using System.Diagnostics.CodeAnalysis;
+using Nixie;
+
+public static class ActorSystemHelpers
+{
+    public static IActorRef<TActor, TRequest> SpawnNamed<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TActor, TRequest>(
+        this ActorSystem system, string name)
+        where TActor : IActor<TRequest>
+        where TRequest : class
+    {
+        return system.Spawn<TActor, TRequest>(name);
+    }
+}
+```
 
 The package is also marked as AOT-compatible, which turns on the AOT analyzers when the library builds. The CI doesn't publish a Native AOT app. Test your own AOT build before you depend on it.
 

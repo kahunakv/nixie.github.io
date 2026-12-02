@@ -24,7 +24,7 @@ function HomepageHeader() {
         </svg>
       </div>
       <div className={`container ${styles.heroInner}`}>
-        <div className={styles.eyebrow}><span /> Nixie 1.4.0 · .NET 8</div>
+        <div className={styles.eyebrow}><span /> Nixie 2.0.0 · .NET 10 and 11</div>
         <Heading as="h1" className={styles.title}>
           Concurrency that<br/><em>speaks your types.</em>
         </Heading>
@@ -49,9 +49,9 @@ const features = [
 ];
 
 const performance = [
-  {value: '20M', label: 'messages / second', detail: 'Struct actor · Send'},
-  {value: '14M', label: 'messages / second', detail: 'Class actor · Send'},
-  {value: '1.9µs', label: 'round-trip latency', detail: 'Class actor · Ask'},
+  {value: '37M', label: 'messages / second', detail: 'Struct actor · Send'},
+  {value: '30M', label: 'messages / second', detail: 'Class actor · Send'},
+  {value: '1.7µs', label: 'round-trip latency', detail: 'Class actor · Ask'},
 ];
 
 function Performance() {
@@ -64,7 +64,7 @@ function Performance() {
         <Link className={styles.textLink} to="https://github.com/kahunakv/nixie/blob/main/BENCHMARKS.md">Read the benchmark method <span>↗</span></Link>
       </div>
       <div className={styles.metricPanel}>
-        <div className={styles.metricHeader}><span>Throughput snapshot</span><i>●</i> .NET 8</div>
+        <div className={styles.metricHeader}><span>Throughput snapshot</span><i>●</i> .NET 11</div>
         <div className={styles.metrics}>
           {performance.map((metric) => <div className={styles.metric} key={metric.value}>
             <strong>{metric.value}</strong>
@@ -72,7 +72,7 @@ function Performance() {
             <small>{metric.detail}</small>
           </div>)}
         </div>
-        <p className={styles.benchmarkNote}>Apple Arm64 · 8 logical cores · .NET 8.0.8 · no-op counter handler. Results vary with hardware and handler work.</p>
+        <p className={styles.benchmarkNote}>Apple M3 · 8 logical cores · .NET 11.0.0 with runtime async · counter-increment handler. Results vary with hardware and handler work.</p>
       </div>
     </div>
   </section>;
